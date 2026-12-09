@@ -1,0 +1,63 @@
+name: Bulletproof Build
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        java-version: ['17']
+        agp-version: ['8.5.0']
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-java@v4
+      with: { java-version: '${{ matrix.java-version }}', distribution: 'temurin' }
+    - uses: gradle/actions/setup-gradle@v3
+      with:
+        gradle-version: '8.10.2'
+        cache-disabled: true
+    - uses: android-actions/setup-android@v3
+      with:
+        cmdline-tools-version: 'latest'
+        packages: 'platforms;android-34 build-tools;34.0.0'
+    - name: Build (with retry)
+      run: |
+        sed -i "s/com.android.tools.build:gradle:.*'/com.android.tools.build:gradle:${{ matrix.agp-version }}'/" build.gradle
+        max_retries=3
+        count=0
+        until gradle assembleDebug; do
+          count=$((count+1))
+          if [ $count -ge $max_retries ]; then
+            echo 'فشلت كل المحاولات.'
+            exit 1
+          fi
+          echo 'فشل البناء. إعادة المحاولة...'
+          sleep 10
+        done
+    - name: Verify APK exists
+      run: |
+        mkdir -p out
+        if [ -f app/build/outputs/apk/debug/app-debug.apk ]; then
+          cp app/build/outputs/apk/debug/app-debug.apk out/app-debug.apk
+          echo 'APK found and copied!'
+        else
+          echo 'APK NOT FOUND!'
+          exit 1
+        fi
+    - name: Upload Artifact (Fallback)
+      uses: actions/upload-artifact@v4
+      with:
+        name: App-APK-${{ github.run_number }}
+        path: out/app-debug.apk
+    - name: Create Release (Direct Link)
+      uses: softprops/action-gh-release@v2
+      with:
+        tag_name: build-${{ github.run_number }}
+        name: Build ${{ github.run_number }} (Latest)
+        files: out/app-debug.apk
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
